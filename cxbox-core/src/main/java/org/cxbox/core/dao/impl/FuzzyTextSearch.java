@@ -23,12 +23,14 @@ import jakarta.persistence.criteria.Predicate;
 import java.util.ArrayList;
 import java.util.List;
 import lombok.experimental.UtilityClass;
+import org.cxbox.core.config.properties.SearchProperties;
 
 /**
  * CXBOX-1456, variant v1: "fuzzy" contains-search built only from standard PostgreSQL functions
  * (lower, translate, like) - no extensions and no DBA involvement are required.
  * <p>
- * Enabled with the JVM property {@code -Dcxbox.search.fuzzy=true} (or env {@code CXBOX_SEARCH_FUZZY=true}).
+ * Enabled with the property {@code cxbox.search.fuzzy.enabled=true} in {@code application.yml}
+ * (see {@link SearchProperties}); off by default.
  * It is NOT wired into the standard {@code contains} filter of tables ({@code MetadataUtils} is unchanged): it is a
  * helper that a service calls explicitly, e.g. in {@code getSpecification} of a {@code suggestionPickList} data
  * source, reading the {@code query} request parameter:
@@ -50,16 +52,25 @@ import lombok.experimental.UtilityClass;
 @UtilityClass
 public class FuzzyTextSearch {
 
-	public static final String PROPERTY = "cxbox.search.fuzzy";
+	private static volatile boolean enabled;
 
 	/** yo, en dash, em dash, minus, non-breaking hyphen, guillemets, curly double quotes, curly single quotes, NBSP. */
 	private static final String FROM = "ё–—−‑«»“”„‘’ ";
 
 	private static final String TO = "е----\"\"\"\"\"'' ";
 
+	/**
+	 * Called by {@link org.cxbox.core.config.SearchConfiguration} with the {@code cxbox.search.fuzzy.*} properties.
+	 */
+	public static void configure(SearchProperties.Fuzzy settings) {
+		enabled = settings.isEnabled();
+	}
+
+	/**
+	 * @return value of {@code cxbox.search.fuzzy.enabled} (application.yml); {@code false} by default
+	 */
 	public static boolean isEnabled() {
-		String value = System.getProperty(PROPERTY, System.getenv("CXBOX_SEARCH_FUZZY"));
-		return value != null && !"false".equalsIgnoreCase(value) && !"off".equalsIgnoreCase(value) && !value.isBlank();
+		return enabled;
 	}
 
 	/** Same normalization as in the database expression {@link #normalizeField}, applied to a java string. */
