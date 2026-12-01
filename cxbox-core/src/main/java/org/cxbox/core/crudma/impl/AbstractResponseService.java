@@ -58,6 +58,7 @@ import org.cxbox.core.exception.BusinessException;
 import org.cxbox.core.exception.EntityNotFoundException;
 import org.cxbox.core.exception.UnconfirmedException;
 import org.cxbox.core.external.core.ParentDtoFirstLevelCache;
+import org.cxbox.core.dao.impl.FuzzyQuerySpecification;
 import org.cxbox.core.service.BcSpecificationBuilder;
 import org.cxbox.core.service.DTOMapper;
 import org.cxbox.core.service.ResponseService;
@@ -259,7 +260,7 @@ public abstract class AbstractResponseService<T extends DataResponseDTO, E exten
 				dao.getList(
 						typeOfEntity,
 						typeOfDTO,
-						specificationBuilder.buildBcSpecification(bc, getParentSpecification(bc), getSpecification(bc)),
+						fuzzyQuery(bc, specificationBuilder.buildBcSpecification(bc, getParentSpecification(bc), getSpecification(bc))),
 						bc.getParameters(),
 						getFetchGraph(bc)
 				)
@@ -397,7 +398,7 @@ public abstract class AbstractResponseService<T extends DataResponseDTO, E exten
 				typeOfEntity,
 				typeOfDTO,
 				(root, cq, cb) -> {
-					Predicate pr = specificationBuilder.buildBcSpecification(bc, getParentSpecification(bc), getSpecification(bc)).toPredicate(root, cq, cb);
+					Predicate pr = fuzzyQuery(bc, specificationBuilder.buildBcSpecification(bc, getParentSpecification(bc), getSpecification(bc))).toPredicate(root, cq, cb);
 					cq.orderBy();
 					return pr;
 				},
@@ -594,6 +595,15 @@ public abstract class AbstractResponseService<T extends DataResponseDTO, E exten
 
 	protected Specification<E> getSpecification(BusinessComponent bc) {
 		return trueSpecification();
+	}
+
+	/**
+	 * CXBOX-1456: adds the condition for the {@code query} parameter (suggestionPickList) built from the DTO fields
+	 * marked with {@link org.cxbox.core.util.filter.FuzzySearch}; plain contains, or fuzzy when the flag cxbox.search.fuzzy is on; nothing for DTOs without such fields.
+	 */
+	private Specification<E> fuzzyQuery(BusinessComponent bc, Specification<E> specification) {
+		Specification<E> fuzzy = FuzzyQuerySpecification.of(typeOfDTO, bc.getParameters());
+		return fuzzy == null ? specification : Specification.where(specification).and(fuzzy);
 	}
 
 	@Override
