@@ -21,13 +21,15 @@ import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
 import lombok.experimental.UtilityClass;
+import org.cxbox.core.config.properties.SearchProperties;
 
 /**
  * CXBOX-1456, variant v2: fuzzy "contains" search on top of the PostgreSQL extension {@code pg_trgm}
  * (requires {@code CREATE EXTENSION pg_trgm} - see the demo liquibase changeset).
  * <p>
- * Enabled with the JVM property {@code -Dcxbox.search.fuzzy=true} (or env {@code CXBOX_SEARCH_FUZZY=true}).
- * Threshold of {@code word_similarity} (0..1) - {@code -Dcxbox.search.fuzzy.threshold=0.4} (default 0.4).
+ * Enabled with the property {@code cxbox.search.fuzzy.enabled=true} in {@code application.yml}
+ * (see {@link SearchProperties}); off by default.
+ * Threshold of {@code word_similarity} (0..1) - {@code cxbox.search.fuzzy.threshold} (default 0.4).
  * It is NOT wired into the standard {@code contains} filter of tables ({@code MetadataUtils} is unchanged): it is a
  * helper that a service calls explicitly, e.g. in {@code getSpecification} of a {@code suggestionPickList} data
  * source, reading the {@code query} request parameter:
@@ -51,23 +53,29 @@ import lombok.experimental.UtilityClass;
 @UtilityClass
 public class FuzzyTextSearch {
 
-	public static final String PROPERTY = "cxbox.search.fuzzy";
-
-	public static final String THRESHOLD_PROPERTY = "cxbox.search.fuzzy.threshold";
-
 	private static final double DEFAULT_THRESHOLD = 0.4;
 
+	private static volatile boolean enabled;
+
+	private static volatile double threshold = DEFAULT_THRESHOLD;
+
+	/**
+	 * Called by {@link org.cxbox.core.config.SearchConfiguration} with the {@code cxbox.search.fuzzy.*} properties.
+	 */
+	public static void configure(SearchProperties.Fuzzy settings) {
+		enabled = settings.isEnabled();
+		threshold = settings.getThreshold();
+	}
+
+	/**
+	 * @return value of {@code cxbox.search.fuzzy.enabled} (application.yml); {@code false} by default
+	 */
 	public static boolean isEnabled() {
-		String value = System.getProperty(PROPERTY, System.getenv("CXBOX_SEARCH_FUZZY"));
-		return value != null && !"false".equalsIgnoreCase(value) && !"off".equalsIgnoreCase(value) && !value.isBlank();
+		return enabled;
 	}
 
 	static double threshold() {
-		try {
-			return Double.parseDouble(System.getProperty(THRESHOLD_PROPERTY, String.valueOf(DEFAULT_THRESHOLD)));
-		} catch (NumberFormatException e) {
-			return DEFAULT_THRESHOLD;
-		}
+		return threshold;
 	}
 
 	static String escapeLike(String text) {
