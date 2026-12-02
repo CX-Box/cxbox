@@ -31,6 +31,7 @@ import org.cxbox.meta.data.WidgetDTO;
 import org.cxbox.meta.metahotreload.conf.properties.MetaConfigurationProperties;
 import org.cxbox.meta.ui.field.FieldExtractor;
 import org.cxbox.meta.ui.field.FieldExtractorWrapperWithId;
+import org.cxbox.meta.ui.field.WidgetOptionsFieldExtractor;
 import org.cxbox.meta.ui.model.BcField;
 import org.cxbox.meta.ui.model.BcField.Attribute;
 import org.springframework.stereotype.Component;
@@ -70,7 +71,10 @@ public final class WidgetUtils {
 		if (fieldExtractor == null) {
 			return Collections.emptySet();
 		}
-		return fieldExtractor.extract(widget);
+		final Set<BcField> fields = new HashSet<>(fieldExtractor.extract(widget));
+		// service fields referenced from widget options; fields already found by the extractor keep their attributes
+		fields.addAll(WidgetOptionsFieldExtractor.extract(widget));
+		return fields;
 	}
 
 	public Set<BcField> extractPickListFields(final WidgetDTO widget) {
