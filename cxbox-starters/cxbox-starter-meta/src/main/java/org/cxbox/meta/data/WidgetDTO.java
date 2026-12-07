@@ -21,6 +21,7 @@ import lombok.experimental.Accessors;
 import org.cxbox.api.data.dto.DataResponseDTO;
 import org.cxbox.api.data.dto.LocaleAware;
 import org.cxbox.api.util.jackson.deser.convert.Raw2StringDeserializer;
+import org.cxbox.api.util.jackson.ser.contextaware.I18NAwareObjectSerializer;
 import org.cxbox.api.util.jackson.ser.contextaware.I18NAwareRawStringSerializer;
 import org.cxbox.core.util.filter.SearchParameter;
 import com.fasterxml.jackson.annotation.JsonFilter;
@@ -32,6 +33,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.cxbox.meta.additionalFields.AdditionalFieldsDTO;
+import org.cxbox.meta.ui.model.json.WidgetOptions;
 
 @Slf4j
 @NoArgsConstructor
@@ -79,10 +81,8 @@ public class WidgetDTO extends DataResponseDTO implements BcSource, Serializable
 	@JsonDeserialize(using = Raw2StringDeserializer.class)
 	private String fields;
 
-	@JsonRawValue
-	@JsonSerialize(using = I18NAwareRawStringSerializer.class)
-	@JsonDeserialize(using = Raw2StringDeserializer.class)
-	private String options;
+	@JsonSerialize(using = I18NAwareObjectSerializer.class)
+	private WidgetOptions options;
 
 	@JsonRawValue
 	@JsonSerialize(using = I18NAwareRawStringSerializer.class)

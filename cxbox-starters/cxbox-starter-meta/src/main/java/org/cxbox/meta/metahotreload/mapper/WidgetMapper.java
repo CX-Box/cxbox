@@ -28,6 +28,7 @@ import org.cxbox.meta.data.WidgetDTO;
 import org.cxbox.meta.metahotreload.dto.ViewSourceDTO.ViewWidgetSourceDTO;
 import org.cxbox.meta.metahotreload.dto.WidgetSourceDTO;
 import org.cxbox.meta.metahotreload.util.JsonUtils;
+import org.cxbox.meta.ui.model.json.WidgetOptions;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
@@ -50,7 +51,7 @@ public class WidgetMapper {
 				.setBcName(dto.getBc())
 				.setTitle(dto.getTitle())
 				.setFields(JsonUtils.serializeOrElseEmptyArr(objectMapper, dto.getFields()))
-				.setOptions(JsonUtils.serializeOrElseEmptyArr(objectMapper, dto.getOptions()))
+				.setOptions(WidgetOptions.of(dto.getOptions()))
 				.setPivotFields(JsonUtils.serializeOrElseNull(objectMapper, dto.getPivotFields()))
 				.setAxisFields(JsonUtils.serializeOrElseEmptyArr(objectMapper, dto.getAxisFields()))
 				.setShowCondition(JsonUtils.serializeOrElseEmptyArr(objectMapper, dto.getShowCondition()))

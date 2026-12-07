@@ -18,7 +18,6 @@ package org.cxbox.meta.metahotreload.mapper;
 
 import static java.util.Optional.ofNullable;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -204,9 +203,6 @@ public class ScreenMapper {
 		List<BusinessComponentDTO> result = new ArrayList<>();
 		result.add(new BusinessComponentDTO(widgetDTO));
 		Optional.ofNullable(widgetDTO.getOptions())
-				.map(org.cxbox.core.util.JsonUtils::readTree)
-				.filter(JsonNode::isObject)
-				.map(options -> org.cxbox.core.util.JsonUtils.readValue(WidgetOptions.class, options))
 				.map(WidgetOptions::getHierarchy)
 				.ifPresent(list -> list.forEach(item -> {
 							String bcName = item.getBcName();

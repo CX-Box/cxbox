@@ -16,14 +16,12 @@
 
 package org.cxbox.meta.ui.field;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
-import org.cxbox.core.util.JsonUtils;
 import org.cxbox.meta.data.WidgetDTO;
 import org.cxbox.meta.ui.field.link.LinkFieldExtractor;
 import org.cxbox.meta.ui.model.BcField;
@@ -41,9 +39,6 @@ public class HierarchyFieldExtractor implements FieldExtractor {
 	public Set<BcField> extract(WidgetDTO widget) {
 		final HashSet<BcField> fields = new HashSet<>();
 		Optional.ofNullable(widget.getOptions())
-				.map(JsonUtils::readTree)
-				.filter(JsonNode::isObject)
-				.map(options -> JsonUtils.readValue(WidgetOptions.class, options))
 				.map(WidgetOptions::getHierarchy)
 				.ifPresent(list -> list.forEach(item -> {
 					if (item.getAssocValueKey() != null) {
