@@ -104,6 +104,7 @@ public abstract class FieldMetaBuilder<T extends DataResponseDTO> {
 	 * <li> Filtering by enum values - adding filtering of columns with enum values(multiselect dropdown appear) {@link org.cxbox.core.dto.rowmeta.FieldsMeta#setEnumFilterValues(FieldsMeta, DtoField, Enum[])}</li>
 	 * <li> Filtering by custom values - adding filtering of columns with custom values(multiselect dropdown appear) {@link org.cxbox.core.dto.rowmeta.FieldsMeta#setDictionaryTypeWithCustomValues(DtoField, String...)}</li>
 	 * <li> Specify acceptable formats when uploading files (when adding files, only files of the selected format will be available for addition) {@link org.cxbox.core.dto.rowmeta.FieldsMeta#setFileAccept(DtoField, List)}</li>
+	 * <li> Specify maximum file size in bytes for file upload fields (the UI blocks upload and shows an error when exceeded) {@link org.cxbox.core.dto.rowmeta.FieldsMeta#setFileMaxSize(DtoField, Long)}</li>
 	 * <li> Filtering by values obtained from the field - adding filtering of columns with values obtained from the field(multiselect dropdown appear) {@link org.cxbox.core.dto.rowmeta.FieldsMeta#setConcreteFilterValues(DtoField, Collection)}</li>
 	 * <li> e.t.c</li>
 	 * </ui>
