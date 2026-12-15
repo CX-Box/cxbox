@@ -16,7 +16,7 @@
 
 package org.cxbox.api.data.dto.hierarhy.grouping;
 
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -32,7 +32,7 @@ import org.cxbox.constgen.DtoField;
 @NoArgsConstructor
 public class Hierarchy<T, G extends Hierarchy<?, ?>> {
 
-	private final Set<SubTree<T, ?>> subTrees = new HashSet<>();
+	private final Set<SubTree<T, ?>> subTrees = new LinkedHashSet<>();
 
 	/**
 	 * <br>
