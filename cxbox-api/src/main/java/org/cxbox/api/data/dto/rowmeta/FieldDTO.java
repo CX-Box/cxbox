@@ -85,6 +85,8 @@ public class FieldDTO {
 
 	String fileAccept; //format - see <a href="https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/accept">...</a>"
 
+	Long fileMaxSize; //max file size in bytes; if set, the UI blocks upload and shows an error when file size exceeds this value
+
 	Map<String, String> options = new HashMap<>();
 
 	@JsonInclude

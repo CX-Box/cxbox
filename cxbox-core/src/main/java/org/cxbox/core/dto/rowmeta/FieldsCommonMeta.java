@@ -93,6 +93,15 @@ public class FieldsCommonMeta<T extends DataResponseDTO> extends RowDependentFie
 	}
 
 	/**
+	 * Sets the maximum size (in bytes) of a file that can be uploaded through the given field.
+	 * When set, the UI blocks the upload of a larger file and shows an error without sending the request.
+	 */
+	public final void setFileMaxSize(DtoField<? super T, ?> field, @NonNull Long maxSize) {
+		Optional.ofNullable(field).map(dtoField -> fields.get(dtoField.getName()))
+				.ifPresent(fieldDTO -> fieldDTO.setFileMaxSize(maxSize));
+	}
+
+	/**
 	 * @param fields  fields to be made <code>sortable</code>. Sort icon will appear in UI, that user can interact with to apply/change sorting order
 	 * <ul>
 	 *     <li>See additional abilities for sorting  (how to set <code>default sort order</code> and so on) in this java doc

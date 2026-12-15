@@ -21,6 +21,7 @@ import static org.springframework.http.HttpStatus.CONFLICT;
 import static org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR;
 import static org.springframework.http.HttpStatus.I_AM_A_TEAPOT;
 import static org.springframework.http.HttpStatus.NOT_ACCEPTABLE;
+import static org.springframework.http.HttpStatus.PAYLOAD_TOO_LARGE;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -48,6 +49,7 @@ import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 @Slf4j
 @Order(1)
@@ -74,6 +76,18 @@ public class GlobalExceptionHandler {
 		UUID uuid = UUID.randomUUID();
 		log.warn(buildLogMessage(e, uuid), e);
 		return buildResponse(buildResponseBody(e, uuid), BAD_REQUEST);
+	}
+
+	/**
+	 * A file over spring.servlet.multipart.max-file-size / max-request-size used to come out as a bare 500.
+	 * Answer 413 with a readable message instead, so the UI can show why the upload was refused.
+	 */
+	@ExceptionHandler(MaxUploadSizeExceededException.class)
+	@ResponseStatus(value = PAYLOAD_TOO_LARGE)
+	@ResponseBody
+	public ErrorResponseDTO maxUploadSizeExceededException(MaxUploadSizeExceededException e) {
+		log.warn(e.getMessage(), e);
+		return new ErrorResponseDTO(e.getMessage());
 	}
 
 	@ExceptionHandler(BusinessException.class)
