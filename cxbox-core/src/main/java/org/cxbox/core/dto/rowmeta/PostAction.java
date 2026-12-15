@@ -135,6 +135,11 @@ public class PostAction {
 	}
 
 
+	/**
+	 * @deprecated Since 5.0.5. {@code delayedRefreshBC} is deprecated in {@code @cxbox-ui/core}.
+	 * Use {@link #refreshBc(BcIdentifier)} instead or handle the postAction in a custom UI epic.
+	 */
+	@Deprecated(since = "5.0.5")
 	public static PostAction delayedRefreshBC(BcIdentifier bcIdentifier, Number seconds) {
 		return new PostAction()
 				.add(BasePostActionField.TYPE, BasePostActionType.DELAYED_REFRESH_BC)

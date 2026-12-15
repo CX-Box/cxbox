@@ -39,6 +39,11 @@ public enum ActionType {
 	CREATE("create", () -> uiMessage("action.create"), CxboxActionIconSpecifier.PLUS, NOT_NULL_PARENT_ID),
 	CANCEL_CREATE("cancel-create", () -> uiMessage("action.cancel-create"), CxboxActionIconSpecifier.CLOSE, ALWAYS_TRUE),
 	SAVE("save", () -> uiMessage("action.save"), CxboxActionIconSpecifier.SAVE, NOT_NULL_ID),
+	/**
+	 * @deprecated Since 5.0.5. Not handled specially by the platform: it is a regular custom action with a default text,
+	 * icon and availability. Declare a custom action with your own key instead.
+	 */
+	@Deprecated(since = "5.0.5")
 	COPY("copy", () -> uiMessage("action.copy"), CxboxActionIconSpecifier.COPY, NOT_NULL_ID),
 	ASSOCIATE("associate", () -> uiMessage("action.add"), CxboxActionIconSpecifier.PLUS, NOT_NULL_PARENT_ID),
 	DELETE("delete", () -> uiMessage("action.delete"), CxboxActionIconSpecifier.DELETE, NOT_NULL_ID);
