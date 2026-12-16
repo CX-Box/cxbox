@@ -1,5 +1,5 @@
 /*
- * © OOO "SI IKS LAB", 2022-2023
+ * © OOO "SI IKS LAB", 2022-2025
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -18,79 +18,322 @@ package org.cxbox.core.dao.impl;
 
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.Order;
 import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
 import lombok.experimental.UtilityClass;
 import org.cxbox.core.config.properties.SearchProperties;
+import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 
 /**
- * CXBOX-1456, variant v2: fuzzy "contains" search on top of the PostgreSQL extension {@code pg_trgm}
- * (requires {@code CREATE EXTENSION pg_trgm} - see the demo liquibase changeset).
+ * CXBOX-1456, variant v2: fuzzy "contains" search for suggestionPickList (and any other service that calls it).
  * <p>
- * Enabled with the property {@code cxbox.search.fuzzy.enabled=true} in {@code application.yml}
- * (see {@link SearchProperties}); off by default.
- * Threshold of {@code word_similarity} (0..1) - {@code cxbox.search.fuzzy.threshold} (default 0.4).
- * It is NOT wired into the standard {@code contains} filter of tables ({@code MetadataUtils} is unchanged): it is a
- * helper that a service calls explicitly, e.g. in {@code getSpecification} of a {@code suggestionPickList} data
- * source, reading the {@code query} request parameter:
- * <pre>{@code
- * (root, cq, cb) -> FuzzyTextSearch.isEnabled()
- *     ? FuzzyTextSearch.contains(cb, root.get(Client_.fullName), query)
- *     : cb.like(cb.lower(root.get(Client_.fullName)), "%" + query.toLowerCase() + "%")
- * }</pre>
- * PostgreSQL only.
+ * Enabled with {@code cxbox.search.fuzzy.enabled=true} ({@code CXBOX_SEARCH_FUZZY_ENABLED=true}), off by default.
  * <p>
- * Predicate: {@code lower(field) like %value% OR word_similarity(value, lower(field)) >= threshold}.
- * <ul>
- *   <li>the LIKE part keeps the old behaviour (everything found before is still found) and can use a
- *       {@code gin (lower(col) gin_trgm_ops)} index;</li>
- *   <li>the similarity part adds typos, swapped letters, word order, partial words, punctuation, quotes and
- *       dashes differences, ё/е is NOT handled (different letters, only partially similar).</li>
- * </ul>
- * The similarity part is a function call, so it is NOT index-assisted (the {@code <%} operator is not available
- * in JPA Criteria) - on very big tables it is a sequential scan, limited by the LIKE-first paging only partly.
+ * The search is two-staged:
+ * <ol>
+ *   <li><b>Exact stage</b> (PostgreSQL and Oracle, {@link #contains}): normalize the query - lower case, ё→е,
+ *       split into tokens by everything that is not a letter or digit (punctuation, quotes, dashes, extra spaces are
+ *       separators) - then AND over the tokens, each token is a substring of the normalized value:
+ *       {@code translate(lower(col),'Ёё','ее') LIKE '%token%'}. Case, ё/е, punctuation and word order do not
+ *       matter. No extension is needed.</li>
+ *   <li><b>Typo stage</b> (PostgreSQL only, {@code cxbox.search.fuzzy.typo-enabled=true}, needs {@code pg_trgm} and
+ *       {@code fuzzystrmatch}, see {@link #typoPredicate}): candidates by the index-assisted operator
+ *       {@code token <% value}, then exact check and ranking by the edit distance (Levenshtein) to the words of the
+ *       value. It runs only as a fallback, when the exact stage found nothing (see {@link FuzzySearchService}).</li>
+ * </ol>
+ * Not wired into the standard {@code contains} filter of tables; a service calls it explicitly.
  */
 @UtilityClass
 public class FuzzyTextSearch {
 
-	private static final double DEFAULT_THRESHOLD = 0.4;
+	private static final Pattern NON_TOKEN = Pattern.compile("[^\\p{L}\\p{N}]+");
 
-	private static volatile boolean enabled;
+	/**
+	 * Words of the normalized value (argument {@code ?2}), PostgreSQL. Splits by white space, ASCII punctuation and
+	 * typographic quotes/dashes. Works in any database locale (unlike {@code [:alnum:]}, which does not know
+	 * Cyrillic in the {@code C} locale).
+	 */
+	private static final String WORDS =
+			"unnest(regexp_split_to_array(?2, '[[:space:][:punct:]«»“”„‘’—–]+')) AS w(word)";
 
-	private static volatile double threshold = DEFAULT_THRESHOLD;
+	private static volatile SearchProperties.Fuzzy settings = new SearchProperties.Fuzzy();
 
 	/**
 	 * Called by {@link org.cxbox.core.config.SearchConfiguration} with the {@code cxbox.search.fuzzy.*} properties.
 	 */
-	public static void configure(SearchProperties.Fuzzy settings) {
-		enabled = settings.isEnabled();
-		threshold = settings.getThreshold();
+	public static void configure(SearchProperties.Fuzzy newSettings) {
+		settings = newSettings;
+	}
+
+	static SearchProperties.Fuzzy getSettings() {
+		return settings;
 	}
 
 	/**
 	 * @return value of {@code cxbox.search.fuzzy.enabled} (application.yml); {@code false} by default
 	 */
 	public static boolean isEnabled() {
-		return enabled;
+		return settings.isEnabled();
 	}
 
-	static double threshold() {
-		return threshold;
+	/**
+	 * @return value of {@code cxbox.search.fuzzy.typo-enabled}; {@code false} by default
+	 */
+	public static boolean isTypoEnabled() {
+		return settings.isEnabled() && settings.isTypoEnabled();
+	}
+
+	/**
+	 * Normalized search tokens: lower case, ё→е, split by every character that is not a letter or a digit, NFKC,
+	 * deduplicated, at most {@code maxTokens}, each cut to {@code maxTokenLength}.
+	 *
+	 * @param query the text typed by the user (may be null)
+	 */
+	public static List<String> tokens(String query) {
+		if (query == null || query.isBlank()) {
+			return List.of();
+		}
+		int maxTokens = Math.max(1, settings.getMaxTokens());
+		int maxLength = Math.max(1, settings.getMaxTokenLength());
+		Set<String> result = new LinkedHashSet<>();
+		for (String token : NON_TOKEN.split(normalize(query))) {
+			if (!token.isEmpty() && result.size() < maxTokens) {
+				result.add(token.length() > maxLength ? token.substring(0, maxLength) : token);
+			}
+		}
+		return new ArrayList<>(result);
+	}
+
+	static String normalize(String text) {
+		return Normalizer.normalize(text, Normalizer.Form.NFKC)
+				.replace('Ё', 'е')
+				.replace('ё', 'е')
+				.toLowerCase(Locale.ROOT);
+	}
+
+	/**
+	 * Words of a column value, the same way as {@link #tokens(String)} but without limits (reference model of the SQL
+	 * side, used by tests and documentation).
+	 */
+	public static List<String> valueTokens(String value) {
+		if (value == null || value.isBlank()) {
+			return List.of();
+		}
+		List<String> result = new ArrayList<>();
+		for (String token : NON_TOKEN.split(normalize(value))) {
+			if (!token.isEmpty()) {
+				result.add(token);
+			}
+		}
+		return result;
+	}
+
+	/**
+	 * Reference model of the exact stage: every query token is a substring of a word of the value.
+	 */
+	public static boolean exactMatches(String value, String query) {
+		List<String> tokens = tokens(query);
+		if (tokens.isEmpty()) {
+			return true;
+		}
+		List<String> words = valueTokens(value);
+		for (String token : tokens) {
+			if (words.stream().noneMatch(w -> w.contains(token))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Reference model of the typo stage (the edit-distance part; the trigram pre-filter only narrows candidates):
+	 * every query token is either a fuzzy token (3+ letters) and some word of the value is within
+	 * {@link #allowedDistance} edits, or an exact substring (1-2 letters, numbers).
+	 */
+	public static boolean typoMatches(String value, String query) {
+		List<String> tokens = tokens(query);
+		if (tokens.isEmpty()) {
+			return true;
+		}
+		List<String> words = valueTokens(value);
+		for (String token : tokens) {
+			if (!isFuzzyToken(token)) {
+				if (words.stream().noneMatch(w -> w.contains(token))) {
+					return false;
+				}
+				continue;
+			}
+			if (minDistance(token, words) > allowedDistance(token.length())) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	static boolean isFuzzyToken(String token) {
+		return token.length() >= settings.getMinTypoTokenLength()
+				&& token.codePoints().allMatch(Character::isLetter)
+				&& allowedDistance(token.length()) > 0;
+	}
+
+	/**
+	 * Maximal edit distance for a fuzzy token: {@code typoMaxDistance} for tokens of {@code 2 * minTypoTokenLength}
+	 * letters and longer (6+ by default), 1 edit for shorter ones (3-5 letters): one edit in a 4-letter word is
+	 * already 25% of it, two edits would match unrelated words.
+	 */
+	static int allowedDistance(int tokenLength) {
+		int configured = Math.max(0, settings.getTypoMaxDistance());
+		int transition = 2 * Math.max(1, settings.getMinTypoTokenLength());
+		return tokenLength >= transition ? configured : Math.min(1, configured);
+	}
+
+	static int minDistance(String token, List<String> words) {
+		int best = Integer.MAX_VALUE;
+		for (String word : words) {
+			best = Math.min(best, levenshtein(token, word));
+		}
+		return best;
+	}
+
+	static int levenshtein(String a, String b) {
+		int[] previous = new int[b.length() + 1];
+		int[] current = new int[b.length() + 1];
+		for (int j = 0; j <= b.length(); j++) {
+			previous[j] = j;
+		}
+		for (int i = 1; i <= a.length(); i++) {
+			current[0] = i;
+			for (int j = 1; j <= b.length(); j++) {
+				int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+				current[j] = Math.min(Math.min(current[j - 1] + 1, previous[j] + 1), previous[j - 1] + cost);
+			}
+			int[] tmp = previous;
+			previous = current;
+			current = tmp;
+		}
+		return previous[b.length()];
 	}
 
 	static String escapeLike(String text) {
 		return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
 	}
 
+	/**
+	 * SQL side normalization of a column: {@code translate(lower(col), 'Ёё', 'ее')}. The index must be built on the
+	 * same expression, e.g. {@code CREATE INDEX ... USING gin (translate(lower(col), 'Ёё', 'ее') gin_trgm_ops)}.
+	 */
+	public static Expression<String> normalized(CriteriaBuilder cb, Path<?> field) {
+		return cb.function(
+				"translate",
+				String.class,
+				cb.lower(field.as(String.class)),
+				cb.literal("Ёё"),
+				cb.literal("ее")
+		);
+	}
+
+	/**
+	 * Exact stage predicate for JPA Criteria (PostgreSQL and Oracle):
+	 * {@code translate(lower(col),'Ёё','ее') LIKE '%token%' ESCAPE '\'} for every query token, joined with AND.
+	 * When {@code cxbox.search.fuzzy.enabled=false} a single {@code lower(col) LIKE '%value%'} keeps the old behaviour.
+	 */
 	public static Predicate contains(CriteriaBuilder cb, Path<?> field, String value) {
-		String text = value.trim().replaceAll("\\s+", " ").toLowerCase();
-		if (text.isEmpty()) {
+		if (!isEnabled()) {
+			String text = value == null ? "" : value.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+			if (text.isEmpty()) {
+				return cb.conjunction();
+			}
+			return cb.like(cb.lower(field.as(String.class)), "%" + escapeLike(text) + "%", '\\');
+		}
+		List<String> tokens = tokens(value);
+		if (tokens.isEmpty()) {
 			return cb.conjunction();
 		}
-		Expression<String> lowered = cb.lower(field.as(String.class));
-		Predicate like = cb.like(lowered, "%" + escapeLike(text) + "%", '\\');
-		Expression<Double> similarity = cb.function("word_similarity", Double.class, cb.literal(text), lowered);
-		return cb.or(like, cb.greaterThanOrEqualTo(similarity, threshold()));
+		return exactPredicate(cb, field, tokens);
+	}
+
+	static Predicate exactPredicate(CriteriaBuilder cb, Path<?> field, List<String> tokens) {
+		Expression<String> normalized = normalized(cb, field);
+		Predicate result = cb.conjunction();
+		for (String token : tokens) {
+			result = cb.and(result, cb.like(normalized, "%" + escapeLike(token) + "%", '\\'));
+		}
+		return result;
+	}
+
+	/**
+	 * Typo stage predicate (PostgreSQL, needs {@code pg_trgm} and {@code fuzzystrmatch}). For every query token:
+	 * <ul>
+	 *   <li>fuzzy token (3+ letters): {@code token <% normalized_value} (word similarity, uses the GIN trigram index;
+	 *       the threshold is {@code pg_trgm.word_similarity_threshold}, set by {@link FuzzySearchService} per
+	 *       transaction) AND some word of the value is within the allowed edit distance
+	 *       ({@code levenshtein_less_equal});</li>
+	 *   <li>shorter token or number: exact substring.</li>
+	 * </ul>
+	 *
+	 * @throws IllegalStateException if the criteria builder is not a Hibernate one
+	 */
+	public static Predicate typoPredicate(CriteriaBuilder cb, Path<?> field, List<String> tokens) {
+		HibernateCriteriaBuilder hcb = hibernate(cb);
+		Expression<String> normalized = normalized(cb, field);
+		Predicate result = cb.conjunction();
+		for (String token : tokens) {
+			if (!isFuzzyToken(token)) {
+				result = cb.and(result, cb.like(normalized, "%" + escapeLike(token) + "%", '\\'));
+				continue;
+			}
+			int max = allowedDistance(token.length());
+			Expression<Boolean> similar = hcb.sql("(?1 <% ?2)", Boolean.class, cb.literal(token), normalized);
+			Expression<Boolean> close = hcb.sql(
+					"EXISTS (SELECT 1 FROM " + WORDS + " WHERE levenshtein_less_equal(?1, left(w.word, 255), "
+							+ max + ") <= " + max + ")",
+					Boolean.class,
+					cb.literal(token),
+					normalized
+			);
+			result = cb.and(result, cb.isTrue(similar), cb.isTrue(close));
+		}
+		return result;
+	}
+
+	/**
+	 * Order of the typo stage: the sum over the fuzzy tokens of the minimal edit distance to a word of the value, so
+	 * "Фёдоров" (1 edit) goes before "Фёдор" (2 edits) for the query "федров".
+	 *
+	 * @return the order, or {@code null} when the query has no fuzzy tokens
+	 */
+	public static Order typoOrder(CriteriaBuilder cb, Path<?> field, List<String> tokens) {
+		HibernateCriteriaBuilder hcb = hibernate(cb);
+		Expression<String> normalized = normalized(cb, field);
+		Expression<Integer> sum = null;
+		for (String token : tokens) {
+			if (!isFuzzyToken(token)) {
+				continue;
+			}
+			Expression<Integer> distance = hcb.sql(
+					"(SELECT min(levenshtein_less_equal(?1, left(w.word, 255), 8)) FROM " + WORDS + ")",
+					Integer.class,
+					cb.literal(token),
+					normalized
+			);
+			sum = sum == null ? distance : cb.sum(sum, distance);
+		}
+		return sum == null ? null : cb.asc(sum);
+	}
+
+	private static HibernateCriteriaBuilder hibernate(CriteriaBuilder cb) {
+		if (cb instanceof HibernateCriteriaBuilder hcb) {
+			return hcb;
+		}
+		throw new IllegalStateException("Typo search needs a Hibernate CriteriaBuilder, got " + cb.getClass());
 	}
 
 }

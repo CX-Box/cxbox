@@ -21,12 +21,16 @@ import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * CXBOX-1456: settings of the fuzzy search helper {@link org.cxbox.core.dao.impl.FuzzyTextSearch}.
+ * CXBOX-1456: settings of the fuzzy search {@link org.cxbox.core.dao.impl.FuzzyTextSearch}.
  * <pre>
  * cxbox:
  *   search:
  *     fuzzy:
  *       enabled: true
+ *       typo-enabled: true
+ *       typo-threshold: 0.35
+ *       typo-max-distance: 2
+ *       typo-fallback-below: 1
  * </pre>
  * As any Spring property it can be given in {@code application.yml}, as {@code -Dcxbox.search.fuzzy.enabled=true}
  * or as the environment variable {@code CXBOX_SEARCH_FUZZY_ENABLED=true}.
@@ -48,9 +52,43 @@ public class SearchProperties {
 		private boolean enabled = false;
 
 		/**
-		 * Minimal {@code word_similarity} (0..1) for a row to be found ({@code cxbox.search.fuzzy.threshold}).
+		 * Typo stage (PostgreSQL only, needs {@code pg_trgm} and {@code fuzzystrmatch}): when the exact search found
+		 * fewer rows than {@code typoFallbackBelow}, a second query with typos is executed. Off by default.
 		 */
-		private double threshold = 0.4;
+		private boolean typoEnabled = false;
+
+		/**
+		 * {@code pg_trgm.word_similarity_threshold} (0..1) of the candidate pre-filter of the typo stage.
+		 * 0.35 is the value that finds all the checked typo kinds (see CXBOX-1456 description).
+		 */
+		private double typoThreshold = 0.35;
+
+		/**
+		 * Maximal edit distance (Levenshtein) between a query token and the closest word of the value, for query
+		 * tokens of {@code 2 * minTypoTokenLength} letters and longer; shorter tokens allow 1 edit.
+		 */
+		private int typoMaxDistance = 2;
+
+		/**
+		 * The typo stage runs when the exact stage returned fewer rows than this number. 1 means "nothing found".
+		 */
+		private int typoFallbackBelow = 1;
+
+		/**
+		 * Query tokens shorter than this are not compared by edit distance (only as the exact substring).
+		 */
+		private int minTypoTokenLength = 3;
+
+		/**
+		 * Maximal number of tokens taken from the query (the rest is ignored).
+		 */
+		private int maxTokens = 10;
+
+		/**
+		 * Maximal length of one query token (longer tokens are cut).
+		 */
+		private int maxTokenLength = 64;
+
 	}
 
 }
