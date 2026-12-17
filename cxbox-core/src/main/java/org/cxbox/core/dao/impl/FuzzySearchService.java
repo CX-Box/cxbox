@@ -27,7 +27,6 @@ import java.util.List;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.cxbox.core.config.properties.SearchProperties;
 import org.hibernate.Session;
 import org.hibernate.dialect.Dialect;
 import org.hibernate.dialect.PostgreSQLDialect;
@@ -47,7 +46,7 @@ import org.springframework.stereotype.Service;
  *   <li>{@code cxbox.search.fuzzy.enabled=false}: old behaviour, {@code lower(col) LIKE '%query%'};</li>
  *   <li>enabled: the exact stage ({@link FuzzyTextSearch#contains}), works on PostgreSQL and Oracle;</li>
  *   <li>{@code typo-enabled=true}, PostgreSQL, and the exact stage found fewer than {@code typo-fallback-below} rows
- *       (checked with one cheap {@code LIMIT 1} query): the typo stage ({@link FuzzyTextSearch#typoPredicate}),
+ *       (checked with a bounded query): the typo stage ({@link FuzzyTextSearch#typoPredicate}),
  *       ordered by the edit distance.</li>
  * </ol>
  * If {@code pg_trgm}/{@code fuzzystrmatch} are not installed the typo stage fails with a database error, so enable
@@ -66,6 +65,7 @@ public class FuzzySearchService {
 	 * @param query text typed by the user (the request parameter {@code query})
 	 * @param otherConditions the other conditions of the data source, used only to decide whether the exact stage
 	 *         finds something; may be null
+	 * @return the search predicate to be executed in the same transaction as this call
 	 */
 	public <E> Specification<E> contains(
 			Class<E> entityClass,
@@ -80,7 +80,7 @@ public class FuzzySearchService {
 			return (root, cq, cb) -> cb.conjunction();
 		}
 		Specification<E> exact = (root, cq, cb) -> FuzzyTextSearch.exactPredicate(cb, root.get(attribute), tokens);
-		if (!FuzzyTextSearch.isTypoEnabled()) {
+		if (!FuzzyTextSearch.isTypoEnabled() || tokens.stream().noneMatch(FuzzyTextSearch::isFuzzyToken)) {
 			return exact;
 		}
 		EntityManager entityManager = entityManager(entityClass);
@@ -95,7 +95,7 @@ public class FuzzySearchService {
 		setSimilarityThreshold(entityManager);
 		return (root, cq, cb) -> {
 			Path<?> field = root.get(attribute);
-			if (!Long.class.equals(cq.getResultType())) {
+			if (entityClass.equals(cq.getResultType())) {
 				Order order = FuzzyTextSearch.typoOrder(cb, field, tokens);
 				if (order != null) {
 					cq.orderBy(order);
@@ -109,11 +109,11 @@ public class FuzzySearchService {
 		return other == null ? exact : exact.and(other);
 	}
 
-	private <E> long countUpTo(EntityManager entityManager, Class<E> entityClass, Specification<E> spec, int limit) {
+	private <E> int countUpTo(EntityManager entityManager, Class<E> entityClass, Specification<E> spec, int limit) {
 		CriteriaBuilder cb = entityManager.getCriteriaBuilder();
-		CriteriaQuery<Long> cq = cb.createQuery(Long.class);
+		CriteriaQuery<Integer> cq = cb.createQuery(Integer.class);
 		Root<E> root = cq.from(entityClass);
-		cq.select(root.get("id")).where(spec.toPredicate(root, cq, cb));
+		cq.select(cb.literal(1)).where(spec.toPredicate(root, cq, cb)).orderBy();
 		return entityManager.createQuery(cq).setMaxResults(limit).getResultList().size();
 	}
 
@@ -143,13 +143,6 @@ public class FuzzySearchService {
 			return dialect instanceof PostgreSQLDialect;
 		}
 		return false;
-	}
-
-	/**
-	 * Properties of the current run, for logs/diagnostics.
-	 */
-	SearchProperties.Fuzzy settings() {
-		return FuzzyTextSearch.getSettings();
 	}
 
 }

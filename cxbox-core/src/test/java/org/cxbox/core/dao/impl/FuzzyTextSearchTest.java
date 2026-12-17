@@ -95,6 +95,7 @@ class FuzzyTextSearchTest {
 		assertThat(FuzzyTextSearch.typoMatches(FULL_NAME, "фдеоров")).as("swapped neighbours = 2 edits").isTrue();
 		assertThat(FuzzyTextSearch.typoMatches(FULL_NAME, "федаров")).as("wrong vowel").isTrue();
 		assertThat(FuzzyTextSearch.typoMatches(FULL_NAME, "федоров петор")).as("typo in 2nd word").isTrue();
+		assertThat(FuzzyTextSearch.typoMatches(FULL_NAME, "федров серг")).as("typo with an exact prefix").isTrue();
 		assertThat(FuzzyTextSearch.typoMatches(FULL_NAME, "сергевич")).as("missing letter, other word").isTrue();
 	}
 
@@ -134,6 +135,8 @@ class FuzzyTextSearchTest {
 		assertThat(FuzzyTextSearch.levenshtein("федров", "федоров")).isEqualTo(1);
 		assertThat(FuzzyTextSearch.levenshtein("федров", "федор")).isEqualTo(2);
 		assertThat(FuzzyTextSearch.levenshtein("", "ab")).isEqualTo(2);
+		String supplementaryLetter = new String(Character.toChars(0x10428));
+		assertThat(FuzzyTextSearch.levenshtein("a" + supplementaryLetter + "b", "ab")).isEqualTo(1);
 	}
 
 	@Test

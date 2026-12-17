@@ -59,7 +59,7 @@ public class SearchProperties {
 
 		/**
 		 * {@code pg_trgm.word_similarity_threshold} (0..1) of the candidate pre-filter of the typo stage.
-		 * 0.35 is the value that finds all the checked typo kinds (see CXBOX-1456 description).
+		 * Lower values admit more candidates for the edit-distance check.
 		 */
 		private double typoThreshold = 0.35;
 

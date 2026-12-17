@@ -47,7 +47,7 @@ import org.hibernate.query.criteria.HibernateCriteriaBuilder;
  *   <li><b>Typo stage</b> (PostgreSQL only, {@code cxbox.search.fuzzy.typo-enabled=true}, needs {@code pg_trgm} and
  *       {@code fuzzystrmatch}, see {@link #typoPredicate}): candidates by the index-assisted operator
  *       {@code token <% value}, then exact check and ranking by the edit distance (Levenshtein) to the words of the
- *       value. It runs only as a fallback, when the exact stage found nothing (see {@link FuzzySearchService}).</li>
+ *       value. It runs as a fallback when the exact stage finds fewer rows than the configured minimum.</li>
  * </ol>
  * Not wired into the standard {@code contains} filter of tables; a service calls it explicitly.
  */
@@ -57,12 +57,12 @@ public class FuzzyTextSearch {
 	private static final Pattern NON_TOKEN = Pattern.compile("[^\\p{L}\\p{N}]+");
 
 	/**
-	 * Words of the normalized value (argument {@code ?2}), PostgreSQL. Splits by white space, ASCII punctuation and
+	 * Words of the normalized value, PostgreSQL. Splits by white space, ASCII punctuation and
 	 * typographic quotes/dashes. Works in any database locale (unlike {@code [:alnum:]}, which does not know
 	 * Cyrillic in the {@code C} locale).
 	 */
 	private static final String WORDS =
-			"unnest(regexp_split_to_array(?2, '[[:space:][:punct:]«»“”„‘’—–]+')) AS w(word)";
+			"regexp_split_to_table(?, '[[:space:][:punct:]«»“”„‘’—–]+') AS w(word)";
 
 	private static volatile SearchProperties.Fuzzy settings = new SearchProperties.Fuzzy();
 
@@ -106,7 +106,7 @@ public class FuzzyTextSearch {
 		Set<String> result = new LinkedHashSet<>();
 		for (String token : NON_TOKEN.split(normalize(query))) {
 			if (!token.isEmpty() && result.size() < maxTokens) {
-				result.add(token.length() > maxLength ? token.substring(0, maxLength) : token);
+				result.add(token.substring(0, token.offsetByCodePoints(0, Math.min(length(token), maxLength))));
 			}
 		}
 		return new ArrayList<>(result);
@@ -155,8 +155,7 @@ public class FuzzyTextSearch {
 
 	/**
 	 * Reference model of the typo stage (the edit-distance part; the trigram pre-filter only narrows candidates):
-	 * every query token is either a fuzzy token (3+ letters) and some word of the value is within
-	 * {@link #allowedDistance} edits, or an exact substring (1-2 letters, numbers).
+	 * every query token matches as a substring or is a fuzzy token (3+ letters) within the allowed edit distance.
 	 */
 	public static boolean typoMatches(String value, String query) {
 		List<String> tokens = tokens(query);
@@ -165,13 +164,10 @@ public class FuzzyTextSearch {
 		}
 		List<String> words = valueTokens(value);
 		for (String token : tokens) {
-			if (!isFuzzyToken(token)) {
-				if (words.stream().noneMatch(w -> w.contains(token))) {
-					return false;
-				}
+			if (words.stream().anyMatch(w -> w.contains(token))) {
 				continue;
 			}
-			if (minDistance(token, words) > allowedDistance(token.length())) {
+			if (!isFuzzyToken(token) || minDistance(token, words) > allowedDistance(length(token))) {
 				return false;
 			}
 		}
@@ -179,9 +175,15 @@ public class FuzzyTextSearch {
 	}
 
 	static boolean isFuzzyToken(String token) {
-		return token.length() >= settings.getMinTypoTokenLength()
+		int length = length(token);
+		return length >= Math.max(1, settings.getMinTypoTokenLength())
+				&& length <= 255
 				&& token.codePoints().allMatch(Character::isLetter)
-				&& allowedDistance(token.length()) > 0;
+				&& allowedDistance(length) > 0;
+	}
+
+	private static int length(String text) {
+		return text.codePointCount(0, text.length());
 	}
 
 	/**
@@ -204,22 +206,24 @@ public class FuzzyTextSearch {
 	}
 
 	static int levenshtein(String a, String b) {
-		int[] previous = new int[b.length() + 1];
-		int[] current = new int[b.length() + 1];
-		for (int j = 0; j <= b.length(); j++) {
+		int[] source = a.codePoints().toArray();
+		int[] target = b.codePoints().toArray();
+		int[] previous = new int[target.length + 1];
+		int[] current = new int[target.length + 1];
+		for (int j = 0; j <= target.length; j++) {
 			previous[j] = j;
 		}
-		for (int i = 1; i <= a.length(); i++) {
+		for (int i = 1; i <= source.length; i++) {
 			current[0] = i;
-			for (int j = 1; j <= b.length(); j++) {
-				int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+			for (int j = 1; j <= target.length; j++) {
+				int cost = source[i - 1] == target[j - 1] ? 0 : 1;
 				current[j] = Math.min(Math.min(current[j - 1] + 1, previous[j] + 1), previous[j - 1] + cost);
 			}
 			int[] tmp = previous;
 			previous = current;
 			current = tmp;
 		}
-		return previous[b.length()];
+		return previous[target.length];
 	}
 
 	static String escapeLike(String text) {
@@ -272,7 +276,8 @@ public class FuzzyTextSearch {
 	/**
 	 * Typo stage predicate (PostgreSQL, needs {@code pg_trgm} and {@code fuzzystrmatch}). For every query token:
 	 * <ul>
-	 *   <li>fuzzy token (3+ letters): {@code token <% normalized_value} (word similarity, uses the GIN trigram index;
+	 *   <li>fuzzy token (3+ letters): exact substring or {@code token <% normalized_value} (word similarity,
+	 *       supported by the GIN trigram index;
 	 *       the threshold is {@code pg_trgm.word_similarity_threshold}, set by {@link FuzzySearchService} per
 	 *       transaction) AND some word of the value is within the allowed edit distance
 	 *       ({@code levenshtein_less_equal});</li>
@@ -286,20 +291,23 @@ public class FuzzyTextSearch {
 		Expression<String> normalized = normalized(cb, field);
 		Predicate result = cb.conjunction();
 		for (String token : tokens) {
+			Predicate exact = cb.like(normalized, "%" + escapeLike(token) + "%", '\\');
 			if (!isFuzzyToken(token)) {
-				result = cb.and(result, cb.like(normalized, "%" + escapeLike(token) + "%", '\\'));
+				result = cb.and(result, exact);
 				continue;
 			}
-			int max = allowedDistance(token.length());
-			Expression<Boolean> similar = hcb.sql("(?1 <% ?2)", Boolean.class, cb.literal(token), normalized);
+			int max = allowedDistance(length(token));
+			Expression<Boolean> similar = hcb.sql("(? <% ?)", Boolean.class, cb.literal(token), normalized);
 			Expression<Boolean> close = hcb.sql(
-					"EXISTS (SELECT 1 FROM " + WORDS + " WHERE levenshtein_less_equal(?1, left(w.word, 255), "
-							+ max + ") <= " + max + ")",
+					"EXISTS (SELECT 1 FROM " + WORDS + " WHERE CASE WHEN length(w.word) <= 255 THEN "
+							+ "levenshtein_less_equal(?, w.word, ?) <= ? ELSE false END)",
 					Boolean.class,
+					normalized,
 					cb.literal(token),
-					normalized
+					cb.literal(max),
+					cb.literal(max)
 			);
-			result = cb.and(result, cb.isTrue(similar), cb.isTrue(close));
+			result = cb.and(result, cb.or(exact, cb.and(cb.isTrue(similar), cb.isTrue(close))));
 		}
 		return result;
 	}
@@ -318,12 +326,18 @@ public class FuzzyTextSearch {
 			if (!isFuzzyToken(token)) {
 				continue;
 			}
-			Expression<Integer> distance = hcb.sql(
-					"(SELECT min(levenshtein_less_equal(?1, left(w.word, 255), 8)) FROM " + WORDS + ")",
+			int max = allowedDistance(length(token));
+			Expression<Integer> editDistance = hcb.sql(
+					"(SELECT min(CASE WHEN length(w.word) <= 255 THEN levenshtein_less_equal(?, w.word, ?) END) FROM "
+							+ WORDS + ")",
 					Integer.class,
 					cb.literal(token),
+					cb.literal(max),
 					normalized
 			);
+			Expression<Integer> distance = cb.<Integer>selectCase()
+					.when(cb.like(normalized, "%" + escapeLike(token) + "%", '\\'), 0)
+					.otherwise(editDistance);
 			sum = sum == null ? distance : cb.sum(sum, distance);
 		}
 		return sum == null ? null : cb.asc(sum);
