@@ -47,6 +47,7 @@ import org.cxbox.core.crudma.CrudmaActionType;
 import org.cxbox.core.crudma.PlatformRequest;
 import org.cxbox.core.crudma.bc.BusinessComponent;
 import org.cxbox.core.dao.BaseDAO;
+import org.cxbox.core.dao.impl.FuzzySearchService;
 import org.cxbox.core.dto.PreInvokeEvent;
 import org.cxbox.core.dto.rowmeta.ActionResultDTO;
 import org.cxbox.core.dto.rowmeta.ActionType;
@@ -105,6 +106,9 @@ public abstract class AbstractResponseService<T extends DataResponseDTO, E exten
 
 	@Autowired
 	private BcSpecificationBuilder specificationBuilder;
+
+	@Autowired
+	private FuzzySearchService fuzzySearchService;
 
 	@Autowired
 	private PlatformRequest platformRequest;
@@ -259,11 +263,16 @@ public abstract class AbstractResponseService<T extends DataResponseDTO, E exten
 				dao.getList(
 						typeOfEntity,
 						typeOfDTO,
-						specificationBuilder.buildBcSpecification(bc, getParentSpecification(bc), getSpecification(bc)),
+						listSpecification(bc, typeOfEntity, typeOfDTO),
 						bc.getParameters(),
 						getFetchGraph(bc)
 				)
 		);
+	}
+
+	private Specification<E> listSpecification(BusinessComponent bc, Class<E> entity, Class<T> dto) {
+		Specification<E> scope = specificationBuilder.buildBcSpecification(bc, getParentSpecification(bc), getSpecification(bc));
+		return fuzzySearchService.applyToBc(bc, entity, dto, scope);
 	}
 
 	protected final ResultPage<E> getPageEntities(BusinessComponent bc, QueryParameters queryParameters) {
@@ -393,11 +402,12 @@ public abstract class AbstractResponseService<T extends DataResponseDTO, E exten
 	}
 
 	protected final long count(BaseDAO dao, BusinessComponent bc, Class<E> typeOfEntity, Class<T> typeOfDTO) {
+		Specification<E> specification = listSpecification(bc, typeOfEntity, typeOfDTO);
 		return dao.getCount(
 				typeOfEntity,
 				typeOfDTO,
 				(root, cq, cb) -> {
-					Predicate pr = specificationBuilder.buildBcSpecification(bc, getParentSpecification(bc), getSpecification(bc)).toPredicate(root, cq, cb);
+					Predicate pr = specification.toPredicate(root, cq, cb);
 					cq.orderBy();
 					return pr;
 				},

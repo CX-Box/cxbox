@@ -29,6 +29,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  *       enabled: true
  *       typo-enabled: true
  *       typo-threshold: 0.35
+ *       dictionary-fuse-threshold: 0.35
  *       typo-max-distance: 2
  *       typo-fallback-below: 1
  * </pre>
@@ -52,16 +53,22 @@ public class SearchProperties {
 		private boolean enabled = false;
 
 		/**
-		 * Typo stage (PostgreSQL only, needs {@code pg_trgm} and {@code fuzzystrmatch}): when the exact search found
-		 * fewer rows than {@code typoFallbackBelow}, a second query with typos is executed. Off by default.
+		 * Enables typo fallback when the exact stage finds fewer matches than {@code typoFallbackBelow}.
+		 * The database fallback requires PostgreSQL with {@code pg_trgm} and {@code fuzzystrmatch}. Off by default.
 		 */
 		private boolean typoEnabled = false;
 
 		/**
-		 * {@code pg_trgm.word_similarity_threshold} (0..1) of the candidate pre-filter of the typo stage.
-		 * Lower values admit more candidates for the edit-distance check.
+		 * Trigram similarity threshold (0..1) for typo candidates. PostgreSQL reads it through
+		 * {@code pg_trgm.word_similarity_threshold}. Lower values admit more candidates.
 		 */
 		private double typoThreshold = 0.35;
+
+		/**
+		 * Fuse.js threshold (0..1) for client-side dictionary search, published in the demo login response.
+		 * Higher values allow less similar text matches.
+		 */
+		private double dictionaryFuseThreshold = 0.35;
 
 		/**
 		 * Maximal edit distance (Levenshtein) between a query token and the closest word of the value, for query

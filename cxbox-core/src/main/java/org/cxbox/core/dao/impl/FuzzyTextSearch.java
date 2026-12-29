@@ -273,6 +273,18 @@ public class FuzzyTextSearch {
 		return result;
 	}
 
+	/** Each token must match at least one field, which can differ between tokens. */
+	static Predicate matchFields(CriteriaBuilder cb, List<? extends Path<?>> fields, List<String> tokens, boolean typos) {
+		Predicate result = cb.conjunction();
+		for (String token : tokens) {
+			Predicate[] alternatives = fields.stream()
+					.map(field -> typos ? typoPredicate(cb, field, List.of(token)) : exactPredicate(cb, field, List.of(token)))
+					.toArray(Predicate[]::new);
+			result = cb.and(result, cb.or(alternatives));
+		}
+		return result;
+	}
+
 	/**
 	 * Typo stage predicate (PostgreSQL, needs {@code pg_trgm} and {@code fuzzystrmatch}). For every query token:
 	 * <ul>
@@ -319,26 +331,30 @@ public class FuzzyTextSearch {
 	 * @return the order, or {@code null} when the query has no fuzzy tokens
 	 */
 	public static Order typoOrder(CriteriaBuilder cb, Path<?> field, List<String> tokens) {
+		return typoOrderForFields(cb, List.of(field), tokens);
+	}
+
+	static Order typoOrderForFields(CriteriaBuilder cb, List<? extends Path<?>> fields, List<String> tokens) {
 		HibernateCriteriaBuilder hcb = hibernate(cb);
-		Expression<String> normalized = normalized(cb, field);
 		Expression<Integer> sum = null;
 		for (String token : tokens) {
 			if (!isFuzzyToken(token)) {
 				continue;
 			}
 			int max = allowedDistance(length(token));
-			Expression<Integer> editDistance = hcb.sql(
-					"(SELECT min(CASE WHEN length(w.word) <= 255 THEN levenshtein_less_equal(?, w.word, ?) END) FROM "
-							+ WORDS + ")",
-					Integer.class,
-					cb.literal(token),
-					cb.literal(max),
-					normalized
-			);
-			Expression<Integer> distance = cb.<Integer>selectCase()
-					.when(cb.like(normalized, "%" + escapeLike(token) + "%", '\\'), 0)
-					.otherwise(editDistance);
-			sum = sum == null ? distance : cb.sum(sum, distance);
+			Expression<Integer> best = null;
+			for (Path<?> field : fields) {
+				Expression<String> normalized = normalized(cb, field);
+				Expression<Integer> editDistance = hcb.sql(
+						"(SELECT min(CASE WHEN length(w.word) <= 255 THEN levenshtein_less_equal(?, w.word, ?) END) FROM "
+								+ WORDS + ")",
+						Integer.class, cb.literal(token), cb.literal(max), normalized);
+				Expression<Integer> distance = cb.<Integer>selectCase()
+						.when(cb.like(normalized, "%" + escapeLike(token) + "%", '\\'), 0)
+						.otherwise(editDistance);
+				best = best == null ? distance : hcb.sql("least(?, ?)", Integer.class, best, distance);
+			}
+			sum = sum == null ? best : cb.sum(sum, best);
 		}
 		return sum == null ? null : cb.asc(sum);
 	}
