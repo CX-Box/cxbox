@@ -32,6 +32,7 @@ import org.cxbox.core.exception.ClientException;
 import org.cxbox.core.test.util.TestResponseDto;
 import org.cxbox.core.util.SpringBeanUtils;
 import org.cxbox.core.util.filter.SearchParameter;
+import org.cxbox.core.util.filter.FuzzySearch;
 import org.cxbox.core.util.filter.provider.ClassifyDataProvider;
 import org.cxbox.core.util.filter.provider.impl.*;
 import org.junit.jupiter.api.AfterEach;
@@ -83,6 +84,25 @@ class SearchSpecificationTest {
 		setProviders();
 		setSuccessMap();
 		setExceptionMap();
+	}
+
+	private static class AnnotatedDto {
+		@FuzzySearch(name = "label")
+		@SearchParameter(name = "fullName")
+		String name;
+
+		@FuzzySearch
+		String address;
+	}
+
+	@Test
+	void fuzzyAnnotationDoesNotChangeColumnFilteringOrGrantNewFilters() {
+		var filters = FilterParameters.fromMap(Map.of("name.contains", "Fedrov", "address.contains", "London"));
+		var parameters = MetadataUtils.mapSearchParamsToPOJO(AnnotatedDto.class, filters, providers);
+		Assertions.assertEquals(1, parameters.size());
+		Assertions.assertEquals("fullName", parameters.get(0).getField());
+		Assertions.assertEquals(SearchOperation.CONTAINS, parameters.get(0).getOperator());
+		Assertions.assertEquals("Fedrov", parameters.get(0).getValue());
 	}
 
 	@Test
